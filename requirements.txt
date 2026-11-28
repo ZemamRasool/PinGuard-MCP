@@ -1,0 +1,4 @@
+# PinGuard-MCP: the guard itself is standard-library only (Python >= 3.10).
+# These are needed for the test suite and the benchmark chart.
+pytest>=7.0
+matplotlib>=3.5

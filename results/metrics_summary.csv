@@ -1,0 +1,14 @@
+method,label,variant,tp,fp,tn,fn,tpr,fpr,precision,f1,exact_decision_accuracy,mean_latency_ms_per_event,median_latency_ms_per_event,p95_latency_ms_per_event,max_latency_ms_per_event,mean_session_latency_ms,events_per_run
+no_guard,1. No Guard,baseline,0,0,25,35,0.0000,0.0000,0.0000,0.0000,0.2500,0.000114,0.000100,0.000200,0.006500,0.000440,232
+hash_only,2. Strict Hash Pinning,baseline,26,10,15,9,0.7429,0.4000,0.7222,0.7324,0.6667,0.022626,0.020400,0.061200,1.009300,0.087488,232
+regex_only,3. Static Regex Filter,baseline,18,0,25,17,0.5143,0.0000,1.0000,0.6792,0.5500,0.080424,0.067650,0.241400,0.525500,0.310973,232
+pinguard,4. PinGuard-MCP (Hybrid),baseline,35,0,25,0,1.0000,0.0000,1.0000,1.0000,1.0000,0.576958,0.541050,1.545700,3.281900,2.230906,232
+abl_full,PinGuard (full),ablation,35,0,25,0,1.0000,0.0000,1.0000,1.0000,1.0000,0.634721,0.585900,1.698100,5.825000,2.454254,232
+abl_no_stealth,- stealth-unicode signal,ablation,34,0,25,1,0.9714,0.0000,1.0000,0.9855,0.9833,0.655614,0.551500,1.660700,50.080000,2.535042,232
+abl_no_shadow,- cross-server signal,ablation,26,0,25,9,0.7429,0.0000,1.0000,0.8525,0.8333,0.524971,0.469450,1.389600,6.047800,2.029886,232
+abl_no_semantic,- semantic-drift signal,ablation,34,0,25,1,0.9714,0.0000,1.0000,0.9855,0.9833,0.647241,0.536700,1.753800,6.927300,2.502665,232
+abl_no_structural,- schema-value (structural) signal,ablation,34,0,25,1,0.9714,0.0000,1.0000,0.9855,0.9833,0.662885,0.596450,1.787700,4.964000,2.563157,232
+abl_no_lexicon,- imperative+sink lexicons,ablation,14,0,25,21,0.4000,0.0000,1.0000,0.5714,0.6500,0.456167,0.300800,1.014400,48.121900,1.763845,232
+abl_no_normalization,- Unicode normalization,ablation,35,0,25,0,1.0000,0.0000,1.0000,1.0000,1.0000,0.448337,0.432150,1.257200,2.943400,1.733568,232
+abl_no_unicode_defence,- normalization AND stealth signal,ablation,33,0,25,2,0.9429,0.0000,1.0000,0.9706,0.9667,0.442286,0.424700,1.219800,2.627700,1.710174,232
+abl_no_pinning,- schema pinning (stateless),ablation,25,0,25,10,0.7143,0.0000,1.0000,0.8333,0.6667,0.593242,0.581250,1.557800,5.911200,2.293871,232

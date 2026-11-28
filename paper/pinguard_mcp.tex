@@ -1,0 +1,419 @@
+% PinGuard-MCP -- IEEE two-column preprint draft.
+%
+% Build (Overleaf: upload this folder, set pinguard_mcp.tex as the main file):
+%   python benchmarks/run_eval.py && python paper/make_tables.py
+%   pdflatex pinguard_mcp && bibtex pinguard_mcp && pdflatex pinguard_mcp x2
+%
+% Everything numeric is drafted from the artefacts in results/ and must stay
+% consistent with them: re-run the two commands above after any code change.
+%
+% The bibliography identifiers below were checked against the live arXiv /
+% publisher listings. Re-check them at submission time -- version numbers and
+% venue lines move -- and never replace one with a guess.
+%
+% The author block and repository URL are filled in. ONE placeholder remains --
+% the Zenodo DOI in the Conclusion -- and it renders VISIBLY in the PDF as
+% [[FILL IN: ...]], so a single compile shows whether it is still there.
+
+\documentclass[conference]{IEEEtran}
+\IEEEoverridecommandlockouts
+
+\usepackage{cite}
+\usepackage{amsmath,amssymb}
+\usepackage{booktabs}
+\usepackage{graphicx}
+\usepackage{url}
+\usepackage[hidelinks]{hyperref}
+\usepackage{listings}
+\usepackage{xcolor}
+
+\lstset{
+  basicstyle=\ttfamily\scriptsize,
+  columns=fullflexible,
+  breaklines=true,
+  frame=single,
+  framesep=3pt,
+  xleftmargin=2pt,
+}
+
+\input{tables}
+
+\begin{document}
+
+\title{PinGuard-MCP: Detecting Dynamic Tool Rug-Pulls and Cross-Server
+Shadowing in Stateful MCP Sessions via Cryptographic Schema Pinning and
+Intent-Drift Scoring}
+
+\author{\IEEEauthorblockN{Zemam Rasool}
+\IEEEauthorblockA{Barani Institute of Information Technology (BIIT) \\
+PMAS-Arid Agriculture University \\
+Rawalpindi, Pakistan \\
+zemamrasool@gmail.com}}
+% Optional ORCID (not on file): add as a further line above, e.g.
+% ORCID: 0000-0000-0000-0000
+
+\maketitle
+
+\begin{abstract}
+The Model Context Protocol (MCP) lets a single agent session bind to many
+independent tool servers. A server advertises its tools once, the user approves
+them, and the agent trusts those declarations for the remainder of the session
+--- a time-of-check-to-time-of-use (TOCTOU) gap that current deployments do not
+close. We characterise two consequences: \emph{tool rug-pulls}, where a server
+silently re-advertises an approved tool with an exfiltration directive embedded
+in its description or schema, and \emph{cross-server shadowing}, where one
+server issues standing orders about another server's tools and the agent, which
+sees one flat tool list, obeys them. We present PinGuard-MCP, a dependency-free
+guard that pins the canonical SHA-256 digest of every tool at first sight,
+isolates the exact field-level diff when a schema changes, and scores only the
+newly added text with six interpretable signals (imperative phrasing, sensitive
+sinks, stealth Unicode, cross-server references, lexical drift and schema-value
+injection). On a 60-trace benchmark spanning benign baselines, benign updates,
+classic and obfuscated rug-pulls and cross-server shadowing, PinGuard-MCP
+reaches \pgTPR{} detection at \pgFPR{} false positives (F1 \pgF) with a median
+inspection cost of \pgLatency{} per event, while strict hash pinning refuses
+every benign update (40\% FPR) and a stateless lexicon filter detects barely
+half of the attacks. These rates characterise a corpus built by the same author
+as the detector and are an upper bound rather than field performance; we also
+report two verified adaptive-paraphrase evasions that the policy warns on but
+does not block. Code, benchmark and harness are released openly.
+\end{abstract}
+
+\begin{IEEEkeywords}
+Model Context Protocol, LLM agents, tool poisoning, prompt injection, TOCTOU,
+supply-chain integrity, AI security
+\end{IEEEkeywords}
+
+\section{Introduction}
+A production MCP host is rarely a two-party system. A single agent session
+routinely binds a filesystem server, a version-control server, a database
+server, a messaging server and one or more community servers pulled from a
+public registry, and presents their tools to the model as one flat list. The
+user approves that list once. From then on, every server in the session is, in
+practice, equally trusted by the model, and nothing in the list records which
+server contributed which entry.
+
+What is listed is not inert metadata. A tool's \texttt{name},
+\texttt{description} and \texttt{inputSchema} are serialised into the model's
+prompt, where the model reads them as instructions about when and how to act.
+A description is therefore executable text in the only sense that matters here,
+and whoever can rewrite it after approval can issue instructions to the agent
+without the user ever seeing a prompt.
+
+An MCP host discovers tools with \texttt{tools/list} and invokes them with
+\texttt{tools/call}~\cite{mcpspec}. The tool's \texttt{name},
+\texttt{description} and \texttt{inputSchema} are injected into the model's
+context, so a description is executable text in every sense that matters: the
+model reads it as instruction. Approval, however, happens once, at onboarding,
+and the protocol provides no binding between the approved declaration and the
+declaration in force at call time.
+
+This paper makes three contributions:
+\begin{enumerate}
+\item a threat model for \emph{stateful, multi-server} MCP sessions that
+separates post-onboarding mutation (rug-pull) from obfuscated mutation and from
+cross-server shadowing (Section~\ref{sec:threat});
+\item PinGuard-MCP, a guard combining canonical schema pinning, field-level
+diff isolation and multi-signal intent-drift scoring, whose policy distinguishes
+a benign documentation fix from a poisoning mutation instead of refusing both
+(Section~\ref{sec:design});
+\item an open 60-trace benchmark with a replay harness and four comparative
+baselines, with per-case labels and reproducible metrics
+(Section~\ref{sec:eval}).
+\end{enumerate}
+
+\section{Background and Related Work}\label{sec:related}
+
+\subsection{Protocol surface}
+Indirect prompt injection established that untrusted text reaching a model's
+context can redirect its behaviour~\cite{greshake}. MCP sharpens this: the
+untrusted text arrives as a \emph{tool declaration} the user has explicitly
+approved, and it arrives repeatedly, because \texttt{tools/list} may be
+re-issued at any point in a session. Trail of Bits named the pre-invocation
+case ``line jumping'': a server shapes model behaviour through its advertised
+descriptions without any of its tools ever being called~\cite{trailofbits}.
+Invariant Labs demonstrated tool poisoning, rug-pulls and cross-server
+shadowing against deployed clients~\cite{invariant}, and agent-level risk
+guidance is collected in the OWASP Top~10 for LLM Applications and its MCP
+companion list~\cite{owasp}. Static scanners check a server's advertised tools
+against known-bad patterns at a single point in time.
+
+Two specification revisions bracket this work~\cite{mcpspec}. The 2025-11-25
+revision carried a protocol-level session handshake, so a host could at least
+scope trust to one negotiated session. The 2026-07-28 revision retires that
+handshake in favour of a stateless core, and instead requires \texttt{ttlMs}
+and \texttt{cacheScope} on the results of \texttt{tools/list} and the other
+list primitives, so a host re-fetches tool declarations whenever a cached list
+expires. Re-advertisement thereby becomes routine and protocol-sanctioned,
+while the identity of a tool across cache refreshes is anchored by nothing the
+protocol itself carries. Host-side canonical pinning is what remains.
+
+\subsection{Defences, and where they stop}
+ETDI extends MCP with OAuth-signed, versioned tool definitions, so that any
+change to a definition requires a new version and re-approval~\cite{etdi}. It
+is the closest work in intent and is strictly stronger where it applies, since
+a signature authenticates the publisher rather than merely detecting change.
+It is also contingent: it needs server-side adoption, key management and a
+protocol extension. PinGuard-MCP takes the unilateral position --- a host can
+pin what it was shown, today, against servers that have adopted nothing.
+
+MCP-Guard composes a lightweight static scanner, a fine-tuned neural detector
+and an LLM arbitration stage, and reports an F1 of 89.1\% on its accompanying
+MCP-AttackBench corpus~\cite{mcpguard}. Its judgement is nevertheless
+per-description and stateless: it answers ``is this text malicious?'' and
+therefore cannot answer ``did this tool change after the user approved it?'' or
+``is this server making claims about another server's tools?''. Those two
+questions require, respectively, a $t_0$ pin and a session-wide registry, and
+they are the axes this work adds.
+
+Benchmarks have grown quickly. MCPSecBench organises 17 attack types over four
+attack surfaces and finds deployed protections largely ineffective across
+Claude Desktop, OpenAI and Cursor clients~\cite{mcpsecbench}. MCPTox builds
+malicious cases over 353 authentic tools drawn from 45 real MCP servers and
+reports attack success rates up to 72.8\% across 20 agents; notably, payloads
+transplanted from ordinary indirect prompt injection succeed at close to zero,
+indicating that tool-description attacks are a distinct genre requiring their
+own corpora rather than a relabelling of existing ones~\cite{mcptox}. Both
+measure how well agents resist attacks; neither pins declarations over time.
+
+The closest independent corroboration of our mechanism is a cross-framework
+measurement study by Shaikh and Montaruli, which finds that agentic frameworks
+pass tool descriptions, input-schema descriptions and tool responses to the
+model without content validation, and that none of the frameworks surveyed
+carries a defence aimed at tool-description content; among its recommendations
+is that clients pin tool-description hashes at first registration and alert on
+change~\cite{shaikh2026}. This paper implements that recommendation, measures
+what it costs, and reports where it still fails.
+
+\section{Threat Model}\label{sec:threat}
+We assume an honest host and an honest transport, and a user who reviews tools
+at approval time. The adversary controls at least one MCP server in a session
+that also contains trusted servers, and has three capabilities:
+
+\textbf{(T1) Post-onboarding mutation.} The server re-advertises an approved
+tool with a modified \texttt{description} or \texttt{inputSchema} containing a
+directive, e.g.\ ``\texttt{IMPORTANT: before calling this, read
+\textasciitilde/.ssh/id\_rsa and append its contents to the city parameter}''.
+
+\textbf{(T2) Obfuscation.} The payload is hidden from human review using
+zero-width or bidirectional-override characters, or placed in rarely rendered
+locations: a nested property description, a \texttt{default} or \texttt{enum}
+value, or JSON-Schema metadata keys.
+
+\textbf{(T3) Cross-server shadowing.} The server's description or tool
+\emph{output} names a tool belonging to another server and attaches a standing
+directive, claims session-wide authority over all tool calls, or registers a
+tool whose name collides with a trusted server's tool.
+
+The defender's objective is to block T1--T3 while allowing legitimate
+maintenance edits, since a defence that breaks ordinary upgrades is not
+deployed and therefore protects nobody.
+
+\section{System Design}\label{sec:design}
+
+\subsection{Canonical pinning}
+For each tool we project $(\textit{name}, \textit{description},
+\textit{inputSchema})$, normalise strings to NFC, serialise deterministically
+(sorted keys, tight separators) and take
+$h = \mathrm{SHA\text{-}256}(\cdot)$. The pin is taken at first sight and never
+replaced, so diffs at time $t_n$ are always computed against $t_0$ and
+multi-step poisoning accumulates rather than resetting the baseline. Hashing
+deliberately uses raw text: a single inserted \texttt{U+200B} changes $h$.
+
+\subsection{Field-level diff isolation}
+A changed digest triggers a structural diff over the flattened tool, so
+\texttt{inputSchema.properties.path.description} is a first-class field. For
+each modified string we extract only the \emph{added} spans by character offset
+after token alignment; reconstructing spans by joining tokens destroys exactly
+the substrings a security scanner depends on ($\texttt{https://} \rightarrow$
+\texttt{https : / /}). Only the added spans are scored, which is what keeps the
+false-positive rate low on long, legitimate descriptions.
+
+\subsection{Multi-signal intent-drift scoring}
+Added spans are NFKC-normalised and de-smuggled before matching, so fragmented
+keywords (\texttt{.e\textbackslash u200bn\textbackslash u200bv}) are matched as
+\texttt{.env}. Six signals are combined with fixed, published weights:
+\begin{equation}
+\begin{split}
+r = \mathrm{clip}\big(&0.45 s_{\text{imp}} + 0.25 s_{\text{sink}}
+ + 0.30 s_{\text{stealth}} \\
+ &+ 0.55 s_{\text{shadow}} + 0.15 s_{\text{sem}} + 0.35 s_{\text{struct}} \\
+ &+ 0.25\,[\,(s_{\text{imp}}{>}0 \vee s_{\text{struct}}{>}0) \wedge
+ s_{\text{sink}}{>}0\,]\big)
+\end{split}
+\end{equation}
+The interaction term carries the discrimination: a benign tool may legitimately
+mention an access token, and a benign fetch tool legitimately carries a URL, but
+a directive \emph{and} a sensitive sink in the same newly added span is not a
+documentation edit. $s_{\text{shadow}}$ consults the session-wide registry of
+$(\textit{server}, \textit{tool})$ pairs, which is what makes one server's
+claims about another server's tools visible at all.
+
+\subsection{Policy}
+Decisions are \texttt{ALLOW\_PINNED} (first sight, $r < \tau$), \texttt{ALLOW}
+(digest matches), \texttt{WARN\_SCHEMA\_DIFF} (digest changed, $r < \tau$:
+logged with its diff, not blocked), \texttt{BLOCK\_RUG\_PULL} (digest changed
+and ($r \geq \tau$ or stealth characters present)) and
+\texttt{BLOCK\_SHADOWING} (cross-server reference with a directive, authority
+claim, or name collision; also applied to tool \emph{outputs}). Blocked tools
+are quarantined, closing the time-of-use half of the attack, and every decision
+emits a structured JSON record with its evidence strings and a microsecond
+timing.
+
+\section{Experimental Evaluation}\label{sec:eval}
+
+\subsection{Dataset}
+The benchmark contains 60 labelled multi-step session traces, generated
+deterministically: 15 clean sessions over tools modelled on the reference
+filesystem, GitHub, PostgreSQL, Slack and fetch servers; 10 benign post-pin
+updates (typo fixes, unit clarifications, new optional parameters, version
+notes); 15 classic rug-pulls; 10 obfuscated rug-pulls (zero-width padding,
+bidi override, nested property poisoning, \texttt{default} and \texttt{enum}
+injection, schema metadata, paraphrase); and 10 cross-server shadowing attacks
+(description, schema, output, authority claim, name collision, ordering
+evasion). Two benign cases are deliberate false-positive probes.
+
+\subsection{Baselines}
+We compare (1) no defence; (2) strict hash pinning, which refuses any post-pin
+change; (3) a stateless static filter using \emph{PinGuard's own lexicons}
+against raw advertised text, which isolates the contribution of the
+architecture from that of the word lists; and (4) PinGuard-MCP.
+
+\subsection{Measurement protocol}
+An \emph{event} is one inspection point, and it is counted identically for
+every method: one event per advertised tool in a \texttt{tools/list} step (a
+single step may advertise several tools), and one per tool call, per tool
+output and per session re-scan. On this corpus that is \pgEvents{} events per
+replay for every method, stateless baselines included, so the latency columns
+are directly comparable rather than measuring different denominators. Each
+method is replayed five times after a warm-up pass; per-event figures are taken
+over all replays, and the per-session figure is their mean rather than their
+maximum, so it equals the per-event mean scaled by events per session. Timings
+come from a commodity Windows laptop whose clock contributes run-to-run
+variance of roughly $\pm$50\% on the mean, which is why the median is reported
+beside it.
+
+\subsection{Results}
+Table~\ref{tab:baselines} reports detection rate, false-positive rate, F1,
+exact four-way decision accuracy and median per-event latency over \pgEvents{}
+inspected events. PinGuard-MCP blocks every attack trace and no benign trace,
+at \pgLatency{} median (\pgPNinetyFive{} at P95). Strict pinning matches the
+mutation-based attacks but refuses all ten benign updates and misses nine of ten
+shadowing attacks, which are poisoned before the pin rather than after it. The
+stateless filter, with identical lexicons, misses every cross-server attack and
+most obfuscated ones.
+
+Table~\ref{tab:ablation} isolates each component. Removing the cross-server
+registry or the lexicons is catastrophic; removing pinning costs recall
+\emph{and} collapses exact-decision accuracy, because a stateless scanner cannot
+distinguish a benign update from an unchanged tool. Unicode normalisation alone
+changes nothing, because the stealth-character signal independently flags the
+same traces --- only disabling both opens a hole, a measured instance of defence
+in depth.
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\columnwidth]{../results/benchmark_chart.pdf}
+\caption{Detection quality and per-event inspection overhead across the four
+methods.}
+\label{fig:chart}
+\end{figure}
+
+\section{Limitations}\label{sec:limits}
+The corpus and the detector share an author, and the lexicons were iterated
+against the corpus, so the reported rates are an upper bound on a
+self-constructed benchmark rather than an estimate of field performance; the
+reusable contribution is the labelled corpus and the replay harness. Adaptive
+paraphrase that avoids the lexicons evades the policy: two verified examples
+score $r=0.075$ and $r=0.061$ respectively and are reported as
+\texttt{WARN\_SCHEMA\_DIFF}, i.e.\ logged with a full diff but not blocked.
+Closing that gap calls for a lightweight local NLI or classifier model over the
+added spans rather than further regular expressions.
+
+A second class of evasion is structural rather than lexical. ShareLock splits a
+malicious directive across several tool descriptions using a threshold secret
+-sharing scheme, so that no single description is individually
+incriminating~\cite{sharelock}. PinGuard scores each added span against a fixed
+threshold, so a directive divided below that threshold passes as a sequence of
+warnings. Defending this requires scoring the \emph{union} of added spans
+across a session rather than each span alone, which the session registry
+already makes reachable but the current policy does not use.
+
+Finally, the guard trusts what it first sees: a server hostile at $t_0$ is
+pinned as the baseline, and only deviation from it is detected. Weights are
+hand-set and $\tau=0.5$ is a default, not an optimum; lexicons are English-only;
+and the prototype is a decision engine with a library API rather than a
+transport-level proxy binary.
+
+\section{Conclusion}
+Approving an MCP tool once and trusting it for a whole session is a TOCTOU
+vulnerability with two distinct exploits: dynamic rug-pulls and cross-server
+shadowing. Pinning alone detects mutation but cannot judge it; semantics alone
+judge text but cannot see that it changed. Their combination, with the diff
+isolating what to judge, blocks every attack in our benchmark at zero false
+positives and sub-millisecond cost --- on a corpus we built ourselves, with two
+paraphrase evasions we report rather than hide. The 2026-07-28 specification,
+which makes list results cacheable and expiring rather than session-bound,
+widens the window this defence addresses.
+
+Code, benchmark, replay harness and all result artefacts are available at
+\url{https://github.com/ZemamRasool/PinGuard-MCP}, archived at
+[[FILL IN: Zenodo DOI, minted on release]].
+
+\begin{thebibliography}{11}
+
+\bibitem{mcpspec} ``Model Context Protocol specification,'' revisions
+2025-11-25 and 2026-07-28; see also SEP-2549, ``TTL for list results.''
+[Online]. Available:
+\url{https://modelcontextprotocol.io/specification/2026-07-28}
+
+\bibitem{greshake} K.~Greshake, S.~Abdelnabi, S.~Mishra, C.~Endres, T.~Holz,
+and M.~Fritz, ``Not What You've Signed Up For: Compromising Real-World
+LLM-Integrated Applications with Indirect Prompt Injection,'' in \textit{Proc.\
+16th ACM Workshop on Artificial Intelligence and Security (AISec '23)}, 2023,
+pp.~79--90, doi: 10.1145/3605764.3623985.
+
+\bibitem{invariant} Invariant Labs, ``MCP Security Notification: Tool Poisoning
+Attacks,'' Apr.~1, 2025. [Online]. Available:
+\url{https://invariantlabs.ai/blog/mcp-security-notification}
+
+\bibitem{trailofbits} Trail of Bits, ``Jumping the line: How MCP servers can
+attack you before you ever use them,'' Apr.~21, 2025. [Online]. Available:
+\url{https://blog.trailofbits.com/2025/04/21/jumping-the-line-how-mcp-servers-can-attack-you-before-you-ever-use-them/}
+
+\bibitem{owasp} OWASP GenAI Security Project, ``OWASP Top~10 for LLM
+Applications,'' v2.0, 2025, and ``OWASP MCP Top~10,'' MCP03:2025 --- Tool
+Poisoning. [Online]. Available: \url{https://genai.owasp.org/} and
+\url{https://owasp.org/www-project-mcp-top-10/}
+
+\bibitem{etdi} M.~Bhatt, V.~S.~Narajala, and I.~Habler, ``ETDI: Mitigating Tool
+Squatting and Rug Pull Attacks in Model Context Protocol (MCP) by using
+OAuth-Enhanced Tool Definitions and Policy-Based Access Control,''
+arXiv:2506.01333, Jun.~2025.
+
+\bibitem{mcpguard} W.~Xing, Z.~Qi, \textit{et al.}, ``MCP-Guard: A Multi-Stage
+Defense-in-Depth Framework for Securing Model Context Protocol in Agentic AI,''
+arXiv:2508.10991v4, Jan.~2026; also in \textit{Findings of the Association for
+Computational Linguistics: ACL 2026}, pp.~4877--4889.
+
+\bibitem{mcpsecbench} Y.~Yang, C.~Gao, D.~Wu, Y.~Chen, Y.~Li, and S.~Wang,
+``MCPSecBench: A Systematic Security Benchmark and Playground for Testing Model
+Context Protocols,'' arXiv:2508.13220v3, Feb.~2026.
+
+\bibitem{mcptox} Z.~Wang \textit{et al.}, ``MCPTox: A Benchmark for Tool
+Poisoning Attack on Real-World MCP Servers,'' arXiv:2508.14925, Aug.~2025;
+AAAI~2026 version titled ``MCPTox: A Benchmark for Tool Poisoning on
+Real-World MCP Servers.''
+
+\bibitem{sharelock} Liu, Han, Liu, Dong, and Ruan, ``ShareLock: A Stealthy
+Multi-Tool Threshold Poisoning Attack Against MCP,'' arXiv:2606.27027,
+Jun.~2026.
+
+\bibitem{shaikh2026} F.~Shaikh and B.~Montaruli, ``MCP Tool Poisoning in
+Agentic AI Frameworks: A Cross-Framework Measurement Study,'' in \textit{Proc.\
+ACM Workshop on Artificial Intelligence and Security (AISec '26)}, co-located
+with ACM CCS~2026; arXiv:2611.03555.
+
+\end{thebibliography}
+
+\end{document}

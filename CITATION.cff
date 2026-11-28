@@ -1,0 +1,36 @@
+cff-version: 1.2.0
+title: "PinGuard-MCP: Detecting Dynamic Tool Rug-Pulls and Cross-Server Shadowing in Stateful MCP Sessions via Cryptographic Schema Pinning and Intent-Drift Scoring"
+message: "If you use this software or benchmark, please cite it."
+type: software
+authors:
+  - family-names: Rasool
+    given-names: Zemam
+    affiliation: "Barani Institute of Information Technology (BIIT), PMAS-Arid Agriculture University, Rawalpindi, Pakistan"
+    email: zemamrasool@gmail.com
+    # orcid: "https://orcid.org/0000-0000-0000-0000"   # add if you register one
+version: 1.0.0
+date-released: 2026-11-28
+license: MIT
+repository-code: "https://github.com/ZemamRasool/PinGuard-MCP"
+# Add on release, once Zenodo mints it. Use the *concept* DOI here, which
+# always resolves to the newest version:
+# doi: "10.5281/zenodo.XXXXXXX"
+#
+# Note: this repository deliberately ships NO .zenodo.json. If both files are
+# present, Zenodo ignores CITATION.cff.
+keywords:
+  - model-context-protocol
+  - llm-security
+  - prompt-injection
+  - tool-poisoning
+  - toctou
+  - schema-pinning
+  - agent-security
+abstract: >-
+  PinGuard-MCP pins the canonical SHA-256 digest of every MCP tool at session
+  start, isolates field-level diffs when a schema changes, and scores only the
+  newly added text with six interpretable signals to block tool rug-pulls and
+  cross-server shadowing while allowing benign schema updates. Ships with a
+  60-trace labelled benchmark, a replay harness and four comparative baselines.
+  Reported rates characterise a corpus built by the same author as the detector
+  and are an upper bound rather than field performance.
