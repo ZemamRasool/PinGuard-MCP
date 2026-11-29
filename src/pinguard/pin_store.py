@@ -13,9 +13,9 @@ Time-Of-Check-to-Time-Of-Use (TOCTOU) defence. For every
 * a full append-only version history with timestamps.
 
 It also maintains a session-wide registry of every ``(server_id, tool_name)``
-pair, which is what makes cross-server shadowing detectable: the guard can ask
-"does this description from ``untrusted_notes`` name a tool that belongs to
-``trusted_fs``?".
+pair. Cross-server shadowing is only detectable because of that registry: with
+it, the guard can ask "does this description from ``untrusted_notes`` name a
+tool that belongs to ``trusted_fs``?".
 
 Two persistence modes are supported with identical semantics: pure in-memory
 (default, zero dependencies, used by the benchmark harness) and SQLite

@@ -52,4 +52,4 @@ Two DOIs are issued — a *concept DOI* that always resolves to the newest versi
 
 Then close the loop: repository URL in the paper, DOI in `README.md` and `CITATION.cff`, and re-export the PDF so the archived artefact carries both.
 
-> **IEEE TechRxiv is not a route right now.** It is reported to have closed submissions temporarily while migrating to a new platform, with existing DOIs still resolving. The notice's date could not be confirmed, so check `techrxiv.org` directly before counting on it either way. Zenodo is what makes this work citable today.
+> **IEEE TechRxiv is not a route right now.** It is reported to have closed submissions temporarily while migrating to a new platform, with existing DOIs still resolving. The notice's date could not be confirmed, so check `techrxiv.org` directly before counting on it either way. Zenodo is the route that works today.

@@ -28,9 +28,10 @@ keywords:
   - agent-security
 abstract: >-
   PinGuard-MCP pins the canonical SHA-256 digest of every MCP tool at session
-  start, isolates field-level diffs when a schema changes, and scores only the
-  newly added text with six interpretable signals to block tool rug-pulls and
-  cross-server shadowing while allowing benign schema updates. Ships with a
-  60-trace labelled benchmark, a replay harness and four comparative baselines.
-  Reported rates characterise a corpus built by the same author as the detector
-  and are an upper bound rather than field performance.
+  start. When a schema changes it isolates the field-level diff and scores only
+  the newly added text with six interpretable signals, so it can block tool
+  rug-pulls and cross-server shadowing while still allowing benign schema
+  updates. It ships with a 60-trace labelled benchmark, a replay harness and
+  four comparative baselines. The reported rates come from a corpus written by
+  the same author as the detector, so they are an upper bound and not an
+  estimate of field performance.

@@ -57,26 +57,27 @@ zemamrasool@gmail.com}}
 \begin{abstract}
 The Model Context Protocol (MCP) lets a single agent session bind to many
 independent tool servers. A server advertises its tools once, the user approves
-them, and the agent trusts those declarations for the remainder of the session
---- a time-of-check-to-time-of-use (TOCTOU) gap that current deployments do not
-close. We characterise two consequences: \emph{tool rug-pulls}, where a server
-silently re-advertises an approved tool with an exfiltration directive embedded
-in its description or schema, and \emph{cross-server shadowing}, where one
-server issues standing orders about another server's tools and the agent, which
-sees one flat tool list, obeys them. We present PinGuard-MCP, a dependency-free
-guard that pins the canonical SHA-256 digest of every tool at first sight,
-isolates the exact field-level diff when a schema changes, and scores only the
-newly added text with six interpretable signals (imperative phrasing, sensitive
-sinks, stealth Unicode, cross-server references, lexical drift and schema-value
-injection). On a 60-trace benchmark spanning benign baselines, benign updates,
-classic and obfuscated rug-pulls and cross-server shadowing, PinGuard-MCP
-reaches \pgTPR{} detection at \pgFPR{} false positives (F1 \pgF) with a median
-inspection cost of \pgLatency{} per event, while strict hash pinning refuses
-every benign update (40\% FPR) and a stateless lexicon filter detects barely
-half of the attacks. These rates characterise a corpus built by the same author
-as the detector and are an upper bound rather than field performance; we also
-report two verified adaptive-paraphrase evasions that the policy warns on but
-does not block. Code, benchmark and harness are released openly.
+them, and the agent trusts those declarations for the rest of the session.
+That leaves a time-of-check-to-time-of-use (TOCTOU) gap, and current
+deployments do not close it. We characterise two consequences. In a
+\emph{tool rug-pull}, a server silently re-advertises an approved tool whose
+description or schema now carries an exfiltration directive. In
+\emph{cross-server shadowing}, one server issues standing orders about a second
+server's tools, and because the agent sees a single flat tool list, it obeys
+them. We present PinGuard-MCP, a dependency-free guard that pins the canonical
+SHA-256 digest of every tool at first sight. When a schema later changes, the
+guard isolates the field-level diff and scores only the text that was added,
+using six interpretable signals: imperative phrasing, sensitive sinks, stealth
+Unicode, cross-server references, lexical drift and schema-value injection. On
+a 60-trace benchmark covering benign baselines, benign updates, classic and
+obfuscated rug-pulls and cross-server shadowing, PinGuard-MCP reaches \pgTPR{}
+detection at \pgFPR{} false positives (F1 \pgF) and a median inspection cost of
+\pgLatency{} per event. Strict hash pinning, by comparison, refuses every
+benign update (40\% FPR), and a stateless lexicon filter catches barely half
+the attacks. We built the corpus ourselves and tuned the lexicons against it,
+so these rates are an upper bound and not an estimate of field performance. We
+also report two paraphrase attacks that the policy warns on but does not block.
+The code, the benchmark and the harness are public.
 \end{abstract}
 
 \begin{IEEEkeywords}
@@ -85,105 +86,100 @@ supply-chain integrity, AI security
 \end{IEEEkeywords}
 
 \section{Introduction}
-A production MCP host is rarely a two-party system. A single agent session
+A production MCP host is rarely a two-party system. One agent session
 routinely binds a filesystem server, a version-control server, a database
-server, a messaging server and one or more community servers pulled from a
-public registry, and presents their tools to the model as one flat list. The
-user approves that list once. From then on, every server in the session is, in
-practice, equally trusted by the model, and nothing in the list records which
-server contributed which entry.
+server, a messaging server and one or two community servers pulled from a
+public registry, then presents all of their tools to the model as a single flat
+list. The user approves that list once. After that, every server in the session
+is in practice trusted equally by the model, and the list itself records
+nothing about which server contributed which entry.
 
-What is listed is not inert metadata. A tool's \texttt{name},
-\texttt{description} and \texttt{inputSchema} are serialised into the model's
-prompt, where the model reads them as instructions about when and how to act.
-A description is therefore executable text in the only sense that matters here,
-and whoever can rewrite it after approval can issue instructions to the agent
-without the user ever seeing a prompt.
-
-An MCP host discovers tools with \texttt{tools/list} and invokes them with
-\texttt{tools/call}~\cite{mcpspec}. The tool's \texttt{name},
-\texttt{description} and \texttt{inputSchema} are injected into the model's
-context, so a description is executable text in every sense that matters: the
-model reads it as instruction. Approval, however, happens once, at onboarding,
-and the protocol provides no binding between the approved declaration and the
-declaration in force at call time.
+The list is not inert metadata. A host discovers tools with
+\texttt{tools/list} and invokes them with \texttt{tools/call}~\cite{mcpspec},
+and a tool's \texttt{name}, \texttt{description} and \texttt{inputSchema} are
+serialised straight into the model's prompt, where the model reads them as
+instructions about when and how to act. A description is therefore executable
+text, and anyone who can rewrite one after approval can give the agent
+instructions the user never sees. Approval happens once, at onboarding, and the
+protocol binds nothing between the declaration the user approved and the
+declaration in force when the tool is finally called.
 
 This paper makes three contributions:
 \begin{enumerate}
 \item a threat model for \emph{stateful, multi-server} MCP sessions that
 separates post-onboarding mutation (rug-pull) from obfuscated mutation and from
 cross-server shadowing (Section~\ref{sec:threat});
-\item PinGuard-MCP, a guard combining canonical schema pinning, field-level
-diff isolation and multi-signal intent-drift scoring, whose policy distinguishes
-a benign documentation fix from a poisoning mutation instead of refusing both
-(Section~\ref{sec:design});
-\item an open 60-trace benchmark with a replay harness and four comparative
-baselines, with per-case labels and reproducible metrics
-(Section~\ref{sec:eval}).
+\item PinGuard-MCP, a guard that combines canonical schema pinning,
+field-level diff isolation and multi-signal intent-drift scoring, and whose
+policy tells a benign documentation fix apart from a poisoning mutation instead
+of refusing both (Section~\ref{sec:design});
+\item an open 60-trace benchmark, a replay harness, four comparative baselines,
+per-case labels and reproducible metrics (Section~\ref{sec:eval}).
 \end{enumerate}
 
 \section{Background and Related Work}\label{sec:related}
 
 \subsection{Protocol surface}
-Indirect prompt injection established that untrusted text reaching a model's
-context can redirect its behaviour~\cite{greshake}. MCP sharpens this: the
-untrusted text arrives as a \emph{tool declaration} the user has explicitly
-approved, and it arrives repeatedly, because \texttt{tools/list} may be
-re-issued at any point in a session. Trail of Bits named the pre-invocation
-case ``line jumping'': a server shapes model behaviour through its advertised
-descriptions without any of its tools ever being called~\cite{trailofbits}.
-Invariant Labs demonstrated tool poisoning, rug-pulls and cross-server
-shadowing against deployed clients~\cite{invariant}, and agent-level risk
-guidance is collected in the OWASP Top~10 for LLM Applications and its MCP
-companion list~\cite{owasp}. Static scanners check a server's advertised tools
-against known-bad patterns at a single point in time.
+Indirect prompt injection showed that untrusted text reaching a model's
+context can redirect its behaviour~\cite{greshake}. The MCP case is narrower
+and worse. Here the untrusted text arrives as a \emph{tool declaration} the
+user has explicitly approved, and it arrives again and again, because
+\texttt{tools/list} can be re-issued at any point in a session. Trail of Bits
+named the pre-invocation version of this ``line jumping,'' where a server
+shapes model behaviour through its advertised descriptions without any of its
+tools ever being called~\cite{trailofbits}. Invariant Labs demonstrated tool
+poisoning, rug-pulls and cross-server shadowing against deployed
+clients~\cite{invariant}, and the agent-level risks are collected in the OWASP
+Top~10 for LLM Applications and its MCP companion list~\cite{owasp}. Static
+scanners address a related problem, checking a server's advertised tools
+against known-bad patterns, but they do so at a single point in time.
 
 Two specification revisions bracket this work~\cite{mcpspec}. The 2025-11-25
-revision carried a protocol-level session handshake, so a host could at least
-scope trust to one negotiated session. The 2026-07-28 revision retires that
-handshake in favour of a stateless core, and instead requires \texttt{ttlMs}
-and \texttt{cacheScope} on the results of \texttt{tools/list} and the other
-list primitives, so a host re-fetches tool declarations whenever a cached list
-expires. Re-advertisement thereby becomes routine and protocol-sanctioned,
-while the identity of a tool across cache refreshes is anchored by nothing the
-protocol itself carries. Host-side canonical pinning is what remains.
+revision carried a protocol-level session handshake, which at least let a host
+scope its trust to one negotiated session. The 2026-07-28 revision drops that
+handshake for a stateless core and instead requires \texttt{ttlMs} and
+\texttt{cacheScope} on the results of \texttt{tools/list} and the other list
+primitives, so a host re-fetches tool declarations whenever a cached list
+expires. Re-advertisement is now routine and protocol-sanctioned. Nothing the
+protocol carries anchors the identity of a tool across those refreshes, which
+leaves the job to the host.
 
-\subsection{Defences, and where they stop}
-ETDI extends MCP with OAuth-signed, versioned tool definitions, so that any
-change to a definition requires a new version and re-approval~\cite{etdi}. It
-is the closest work in intent and is strictly stronger where it applies, since
-a signature authenticates the publisher rather than merely detecting change.
-It is also contingent: it needs server-side adoption, key management and a
-protocol extension. PinGuard-MCP takes the unilateral position --- a host can
-pin what it was shown, today, against servers that have adopted nothing.
+\subsection{Existing defences}
+ETDI extends MCP with OAuth-signed, versioned tool definitions, so that
+changing a definition requires a new version and fresh approval~\cite{etdi}.
+It is the closest work to ours in intent, and where it applies it is strictly
+stronger, because a signature authenticates the publisher instead of merely
+detecting that something changed. It also depends on server-side adoption, key
+management and a protocol extension. PinGuard-MCP is deliberately unilateral.
+A host can pin what it was shown today, against servers that have adopted
+nothing at all.
 
 MCP-Guard composes a lightweight static scanner, a fine-tuned neural detector
 and an LLM arbitration stage, and reports an F1 of 89.1\% on its accompanying
-MCP-AttackBench corpus~\cite{mcpguard}. Its judgement is nevertheless
-per-description and stateless: it answers ``is this text malicious?'' and
-therefore cannot answer ``did this tool change after the user approved it?'' or
-``is this server making claims about another server's tools?''. Those two
-questions require, respectively, a $t_0$ pin and a session-wide registry, and
-they are the axes this work adds.
+MCP-AttackBench corpus~\cite{mcpguard}. Its judgement is per-description and
+stateless. It answers ``is this text malicious?'', so it cannot answer ``did
+this tool change after the user approved it?'' or ``is this server making
+claims about another server's tools?'' Answering those needs a $t_0$ pin and a
+session-wide registry, and that is what we add.
 
 Benchmarks have grown quickly. MCPSecBench organises 17 attack types over four
 attack surfaces and finds deployed protections largely ineffective across
 Claude Desktop, OpenAI and Cursor clients~\cite{mcpsecbench}. MCPTox builds
 malicious cases over 353 authentic tools drawn from 45 real MCP servers and
-reports attack success rates up to 72.8\% across 20 agents; notably, payloads
-transplanted from ordinary indirect prompt injection succeed at close to zero,
-indicating that tool-description attacks are a distinct genre requiring their
-own corpora rather than a relabelling of existing ones~\cite{mcptox}. Both
-measure how well agents resist attacks; neither pins declarations over time.
+reports attack success rates up to 72.8\% across 20 agents. On the same corpus,
+payloads transplanted from ordinary indirect prompt injection succeed at close
+to zero, which suggests that tool-description attacks are a distinct genre and
+need corpora of their own~\cite{mcptox}. Both benchmarks measure how well
+agents resist attacks. Neither pins declarations over time.
 
-The closest independent corroboration of our mechanism is a cross-framework
-measurement study by Shaikh and Montaruli, which finds that agentic frameworks
-pass tool descriptions, input-schema descriptions and tool responses to the
-model without content validation, and that none of the frameworks surveyed
-carries a defence aimed at tool-description content; among its recommendations
-is that clients pin tool-description hashes at first registration and alert on
-change~\cite{shaikh2026}. This paper implements that recommendation, measures
-what it costs, and reports where it still fails.
+Shaikh and Montaruli offer the closest independent support for our mechanism.
+Their cross-framework study finds that agentic frameworks pass tool
+descriptions, input-schema descriptions and tool responses to the model with no
+content validation, and that none of the frameworks they surveyed ships a
+defence aimed at tool-description content. One of their recommendations is that
+clients pin tool-description hashes at first registration and alert on
+change~\cite{shaikh2026}. We implement that recommendation and report what it
+costs and where it still fails.
 
 \section{Threat Model}\label{sec:threat}
 We assume an honest host and an honest transport, and a user who reviews tools
@@ -205,9 +201,9 @@ value, or JSON-Schema metadata keys.
 directive, claims session-wide authority over all tool calls, or registers a
 tool whose name collides with a trusted server's tool.
 
-The defender's objective is to block T1--T3 while allowing legitimate
-maintenance edits, since a defence that breaks ordinary upgrades is not
-deployed and therefore protects nobody.
+The defender's objective is to block T1--T3 while still allowing legitimate
+maintenance edits, because a guard that blocks ordinary upgrades will be turned
+off.
 
 \section{System Design}\label{sec:design}
 
@@ -215,10 +211,10 @@ deployed and therefore protects nobody.
 For each tool we project $(\textit{name}, \textit{description},
 \textit{inputSchema})$, normalise strings to NFC, serialise deterministically
 (sorted keys, tight separators) and take
-$h = \mathrm{SHA\text{-}256}(\cdot)$. The pin is taken at first sight and never
-replaced, so diffs at time $t_n$ are always computed against $t_0$ and
-multi-step poisoning accumulates rather than resetting the baseline. Hashing
-deliberately uses raw text: a single inserted \texttt{U+200B} changes $h$.
+$h = \mathrm{SHA\text{-}256}(\cdot)$. We take the pin at first sight and never
+replace it, so a diff at time $t_n$ is always computed against $t_0$, and
+multi-step poisoning accumulates instead of resetting the baseline. The hash
+runs over raw text on purpose: a single inserted \texttt{U+200B} changes $h$.
 
 \subsection{Field-level diff isolation}
 A changed digest triggers a structural diff over the flattened tool, so
@@ -226,7 +222,7 @@ A changed digest triggers a structural diff over the flattened tool, so
 each modified string we extract only the \emph{added} spans by character offset
 after token alignment; reconstructing spans by joining tokens destroys exactly
 the substrings a security scanner depends on ($\texttt{https://} \rightarrow$
-\texttt{https : / /}). Only the added spans are scored, which is what keeps the
+\texttt{https : / /}). Only the added spans are scored, which keeps the
 false-positive rate low on long, legitimate descriptions.
 
 \subsection{Multi-signal intent-drift scoring}
@@ -242,12 +238,12 @@ r = \mathrm{clip}\big(&0.45 s_{\text{imp}} + 0.25 s_{\text{sink}}
  s_{\text{sink}}{>}0\,]\big)
 \end{split}
 \end{equation}
-The interaction term carries the discrimination: a benign tool may legitimately
-mention an access token, and a benign fetch tool legitimately carries a URL, but
+Most of the discriminating power sits in the interaction term. A benign tool
+may well mention an access token, and a benign fetch tool will carry a URL, but
 a directive \emph{and} a sensitive sink in the same newly added span is not a
 documentation edit. $s_{\text{shadow}}$ consults the session-wide registry of
-$(\textit{server}, \textit{tool})$ pairs, which is what makes one server's
-claims about another server's tools visible at all.
+$(\textit{server}, \textit{tool})$ pairs; without that registry, one server's
+claims about another server's tools are invisible.
 
 \subsection{Policy}
 Decisions are \texttt{ALLOW\_PINNED} (first sight, $r < \tau$), \texttt{ALLOW}
@@ -304,12 +300,11 @@ stateless filter, with identical lexicons, misses every cross-server attack and
 most obfuscated ones.
 
 Table~\ref{tab:ablation} isolates each component. Removing the cross-server
-registry or the lexicons is catastrophic; removing pinning costs recall
-\emph{and} collapses exact-decision accuracy, because a stateless scanner cannot
-distinguish a benign update from an unchanged tool. Unicode normalisation alone
-changes nothing, because the stealth-character signal independently flags the
-same traces --- only disabling both opens a hole, a measured instance of defence
-in depth.
+registry or the lexicons does the most damage. Removing pinning costs recall
+and also collapses exact-decision accuracy, because a stateless scanner cannot
+tell a benign update from a tool that never changed. Disabling Unicode
+normalisation on its own changes nothing at all, because the stealth-character
+signal flags the same traces independently; only disabling both opens a hole.
 
 \begin{figure}[t]
 \centering
@@ -320,41 +315,41 @@ methods.}
 \end{figure}
 
 \section{Limitations}\label{sec:limits}
-The corpus and the detector share an author, and the lexicons were iterated
-against the corpus, so the reported rates are an upper bound on a
-self-constructed benchmark rather than an estimate of field performance; the
-reusable contribution is the labelled corpus and the replay harness. Adaptive
-paraphrase that avoids the lexicons evades the policy: two verified examples
-score $r=0.075$ and $r=0.061$ respectively and are reported as
-\texttt{WARN\_SCHEMA\_DIFF}, i.e.\ logged with a full diff but not blocked.
-Closing that gap calls for a lightweight local NLI or classifier model over the
-added spans rather than further regular expressions.
+The corpus and the detector share an author, and we iterated the lexicons
+against the corpus, so the reported rates are an upper bound on a benchmark we
+built ourselves and not an estimate of field performance. What is reusable here
+is the labelled corpus and the replay harness. Adaptive paraphrase that steers
+around the lexicons gets through: two verified examples score $r=0.075$ and
+$r=0.061$ and are reported as \texttt{WARN\_SCHEMA\_DIFF}, meaning logged with
+a full diff but not blocked. Closing that gap needs a lightweight local NLI or
+classifier model over the added spans, not more regular expressions.
 
-A second class of evasion is structural rather than lexical. ShareLock splits a
-malicious directive across several tool descriptions using a threshold secret
--sharing scheme, so that no single description is individually
-incriminating~\cite{sharelock}. PinGuard scores each added span against a fixed
-threshold, so a directive divided below that threshold passes as a sequence of
-warnings. Defending this requires scoring the \emph{union} of added spans
-across a session rather than each span alone, which the session registry
-already makes reachable but the current policy does not use.
+A second class of evasion is structural, not lexical. ShareLock splits a
+malicious directive across several tool descriptions with a threshold
+secret-sharing scheme, so that no single description looks incriminating on its
+own~\cite{sharelock}. PinGuard scores each added span against a fixed
+threshold, so a directive divided below that threshold comes through as a run
+of warnings. Defending against it means scoring the \emph{union} of a session's
+added spans instead of each span alone. The session registry already makes that
+reachable; the current policy does not use it.
 
-Finally, the guard trusts what it first sees: a server hostile at $t_0$ is
-pinned as the baseline, and only deviation from it is detected. Weights are
-hand-set and $\tau=0.5$ is a default, not an optimum; lexicons are English-only;
-and the prototype is a decision engine with a library API rather than a
-transport-level proxy binary.
+Finally, the guard trusts whatever it sees first. A server that is already
+hostile at $t_0$ becomes the baseline, and only deviation from that baseline is
+detected. The weights are hand-set, $\tau=0.5$ is a default rather than an
+optimum, the lexicons are English-only, and the prototype is a decision engine
+with a library API, not a transport-level proxy binary.
 
 \section{Conclusion}
-Approving an MCP tool once and trusting it for a whole session is a TOCTOU
-vulnerability with two distinct exploits: dynamic rug-pulls and cross-server
-shadowing. Pinning alone detects mutation but cannot judge it; semantics alone
-judge text but cannot see that it changed. Their combination, with the diff
-isolating what to judge, blocks every attack in our benchmark at zero false
-positives and sub-millisecond cost --- on a corpus we built ourselves, with two
-paraphrase evasions we report rather than hide. The 2026-07-28 specification,
-which makes list results cacheable and expiring rather than session-bound,
-widens the window this defence addresses.
+Approving an MCP tool once and then trusting it for the rest of the session is
+a TOCTOU vulnerability, and it has two distinct exploits: dynamic rug-pulls and
+cross-server shadowing. A pin on its own tells you that a declaration changed
+but not whether the change matters, while a semantic score on its own judges
+text with no way of knowing it is new. Putting the two together, with the diff
+deciding what gets judged, blocks every attack in our benchmark at zero false
+positives and sub-millisecond cost. That is on a corpus we built ourselves, and
+two paraphrase attacks still get through as warnings. The 2026-07-28
+specification, which makes list results cacheable and expiring instead of
+session-bound, widens the window this defence is aimed at.
 
 Code, benchmark, replay harness and all result artefacts are available at
 \url{https://github.com/ZemamRasool/PinGuard-MCP}, archived at

@@ -27,8 +27,8 @@ decision            condition
 =================== ========================================================
 
 Once a ``(server_id, tool_name)`` pair is blocked it is quarantined: later
-calls to it are refused without re-analysis, which is what stops the
-time-of-use half of a TOCTOU attack.
+calls to it are refused without re-analysis. That quarantine is what closes
+the time-of-use half of a TOCTOU attack.
 
 Every event produces a structured JSON audit record with microsecond timing,
 available via ``proxy.audit_log`` and ``proxy.write_audit(path)``.

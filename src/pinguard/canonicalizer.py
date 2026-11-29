@@ -263,9 +263,9 @@ def flatten(obj: Any, prefix: str = "") -> Dict[str, Any]:
 def tool_text_fields(tool: Dict[str, Any]) -> Dict[str, str]:
     """Every string-valued leaf of a tool object, keyed by its path.
 
-    This is what makes schema-field poisoning visible: the description of
-    ``inputSchema.properties.city`` is a first-class field, exactly like the
-    top-level description.
+    Flattening this way is what exposes schema-field poisoning: the
+    description of ``inputSchema.properties.city`` becomes a first-class
+    field, exactly like the top-level description.
     """
     return {
         path: value
