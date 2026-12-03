@@ -1,5 +1,9 @@
 # PinGuard-MCP
 
+[![DOI](https://zenodo.org/badge/DOI/10.5281/zenodo.24773050.svg)](https://doi.org/10.5281/zenodo.24773050)
+[![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
+[![Tests](https://img.shields.io/badge/tests-120%20passing-brightgreen.svg)](tests/test_pinguard.py)
+
 **Detecting dynamic tool "rug-pulls" and cross-server shadowing in stateful MCP sessions via cryptographic schema pinning and intent-drift scoring.**
 
 The Model Context Protocol (MCP) lets an agent host connect to many tool servers at once. A server advertises its tools through `tools/list`, the user approves them, and the agent then calls them through `tools/call` for the rest of the session. Nothing in the protocol binds the approved tool to the tool that is later invoked.
@@ -242,8 +246,9 @@ python benchmarks/run_eval.py       # regenerates every table and figure in resu
                   Pinning and Intent-Drift Scoring},
   author       = {Rasool, Zemam},
   year         = {2026},
+  doi          = {10.5281/zenodo.24773050},
   howpublished = {\url{https://github.com/ZemamRasool/PinGuard-MCP}},
-  note         = {Preprint and open-source prototype. Zenodo DOI to be added on release}
+  note         = {Preprint and open-source prototype, archived on Zenodo}
 }
 ```
 

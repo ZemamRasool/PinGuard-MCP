@@ -9,13 +9,10 @@ authors:
     email: zemamrasool@gmail.com
     # orcid: "https://orcid.org/0000-0000-0000-0000"   # add if you register one
 version: 1.0.0
-date-released: 2026-11-28
+date-released: 2026-12-03
 license: MIT
 repository-code: "https://github.com/ZemamRasool/PinGuard-MCP"
-# Add on release, once Zenodo mints it. Use the *concept* DOI here, which
-# always resolves to the newest version:
-# doi: "10.5281/zenodo.XXXXXXX"
-#
+doi: "10.5281/zenodo.24773050"
 # Note: this repository deliberately ships NO .zenodo.json. If both files are
 # present, Zenodo ignores CITATION.cff.
 keywords:

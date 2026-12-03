@@ -15,7 +15,7 @@ Then either compile locally (`pdflatex pinguard_mcp && pdflatex pinguard_mcp`, `
 
 ## Before you submit
 
-The prose is complete, the numbers are real, and the author block and repository URL are filled in. **One** field is still blank, and it renders **visibly** in the PDF as `[[FILL IN: ...]]`, so one compile shows it:
+The prose is complete, the numbers are real, and every field is filled in. No `[[FILL IN: ...]]` placeholder remains, so nothing should appear in the PDF in double brackets:
 
 | Where | What | Status |
 | --- | --- | --- |
@@ -23,7 +23,7 @@ The prose is complete, the numbers are real, and the author block and repository
 | `\author{...}` | `zemamrasool@gmail.com` | done |
 | `\author{...}` | ORCID | none on file — a commented line is ready if you register one |
 | Conclusion | `https://github.com/ZemamRasool/PinGuard-MCP` | done — **create the repository at this exact path**, or change both this and `CITATION.cff` |
-| Conclusion | Zenodo DOI | blank until the release mints it |
+| Conclusion | `https://doi.org/10.5281/zenodo.24773050` | done |
 
 The affiliation is the author's own institute, BIIT, which awards the PMAS-AAUR-affiliated BSSE degree. `CITATION.cff` at the repository root carries the same fields — keep the two in step.
 
@@ -50,6 +50,6 @@ Zenodo reads `CITATION.cff` for the metadata, which is why this repository delib
 
 Two DOIs are issued — a *concept DOI* that always resolves to the newest version, and a *version DOI* for `v1.0.0` alone. Cite the version DOI in the paper and put the concept DOI in the root `README.md`.
 
-Then close the loop: repository URL in the paper, DOI in `README.md` and `CITATION.cff`, and re-export the PDF so the archived artefact carries both.
+That loop is now closed: the repository URL and the DOI are both in the paper, and the DOI is in `README.md` and `CITATION.cff`. Re-export the PDF after any further edit so the archived artefact keeps carrying both.
 
 > **IEEE TechRxiv is not a route right now.** It is reported to have closed submissions temporarily while migrating to a new platform, with existing DOIs still resolving. The notice's date could not be confirmed, so check `techrxiv.org` directly before counting on it either way. Zenodo is the route that works today.

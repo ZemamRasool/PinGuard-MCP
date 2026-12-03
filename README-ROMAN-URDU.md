@@ -484,7 +484,7 @@ Code mukammal hai aur chal raha hai. Yeh woh chhote kaam hain jo paper bhejne se
 - [ ] **Paper compile karein.** `python benchmarks/run_eval.py`, phir `python paper/make_tables.py`, phir Overleaf par `paper/` folder upload kar ke `pinguard_mcp.tex` ko main document banayein.
 - [ ] **Git shuru karein.** Yeh repo abhi git mein nahin hai. `git init` aur pehla commit baqi hai.
 - [ ] **DOI lein.** GitHub par push karne ke baad Zenodo (`zenodo.org`) mein GitHub se sign in karein, is repo ka toggle on karein, aur `v1.0.0` release publish karein -- DOI khud ban jata hai. Zenodo `CITATION.cff` parhta hai, isi liye is repo mein `.zenodo.json` jaan boojh kar nahin rakhi gayi (dono hon to Zenodo CITATION.cff ko nazar-andaz kar deta hai). IEEE TechRxiv abhi band bataya ja raha hai (platform shift ke dauran), to usay bharosa na karein -- pehle `techrxiv.org` khud dekh lein.
-- [ ] **Dono taraf ke link jorhein.** Repo ka URL paper mein, aur DOI repo ke `README.md` aur `CITATION.cff` mein -- taake har ek doosre ki taraf ishara kare.
+- [x] ~~**Dono taraf ke link jorhein.**~~ Repo ka URL paper mein hai, aur DOI `paper/pinguard_mcp.tex` (Conclusion), `README.md` aur `CITATION.cff` teeno mein daal diya gaya hai: `10.5281/zenodo.24773050`.
 
 ### Dobara chalane ke commands
 
